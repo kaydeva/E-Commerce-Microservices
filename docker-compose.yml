@@ -1,0 +1,185 @@
+name: commerce
+
+x-app-base: &app-base
+  restart: unless-stopped
+  networks: [backend]
+  read_only: true
+  tmpfs: [/tmp]
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+    rabbitmq:
+      condition: service_healthy
+
+x-env-common: &env-common
+  NODE_ENV: production
+  LOG_LEVEL: info
+  RABBITMQ_URL: amqp://${RABBITMQ_USER:-commerce}:${RABBITMQ_PASSWORD:-commerce_dev_pw}@rabbitmq:5672
+  REDIS_URL: redis://redis:6379
+  JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env (min 32 chars)}
+  JWT_ISSUER: commerce
+  JWT_AUDIENCE: commerce-api
+  CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+  RATE_LIMIT_WINDOW_MS: 60000
+  RATE_LIMIT_MAX: 100
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: commerce
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-commerce_dev_pw}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U commerce"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+    networks: [backend]
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+    networks: [backend]
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-commerce}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-commerce_dev_pw}
+    volumes:
+      - rabbitdata:/var/lib/rabbitmq
+    ports:
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+    restart: unless-stopped
+    networks: [backend]
+
+  checkout-service:
+    <<: *app-base
+    build:
+      context: .
+      dockerfile: services/checkout/Dockerfile
+    environment:
+      <<: *env-common
+      SERVICE_NAME: checkout-service
+      PORT: 3001
+      DATABASE_URL: postgres://checkout:${CHECKOUT_DB_PASSWORD:-checkout_dev_pw}@postgres:5432/checkout
+    ports:
+      - "3001:3001"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3001/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  payment-service:
+    <<: *app-base
+    build:
+      context: .
+      dockerfile: services/payment/Dockerfile
+    environment:
+      <<: *env-common
+      SERVICE_NAME: payment-service
+      PORT: 3002
+      DATABASE_URL: postgres://payment:${PAYMENT_DB_PASSWORD:-payment_dev_pw}@postgres:5432/payment
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:?WEBHOOK_SECRET must be set in .env}
+      WEBHOOK_TOLERANCE_SECONDS: 300
+    ports:
+      - "3002:3002"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3002/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  order-service:
+    <<: *app-base
+    build:
+      context: .
+      dockerfile: services/order/Dockerfile
+    environment:
+      <<: *env-common
+      SERVICE_NAME: order-service
+      PORT: 3003
+      DATABASE_URL: postgres://orderuser:${ORDER_DB_PASSWORD:-order_dev_pw}@postgres:5432/order
+    ports:
+      - "3003:3003"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3003/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  notification-service:
+    <<: *app-base
+    build:
+      context: .
+      dockerfile: services/notification/Dockerfile
+    environment:
+      <<: *env-common
+      SERVICE_NAME: notification-service
+      PORT: 3004
+      DATABASE_URL: postgres://notification:${NOTIFICATION_DB_PASSWORD:-notification_dev_pw}@postgres:5432/notification
+      SMTP_TRANSPORT: console
+      NOTIFICATION_FROM: no-reply@commerce.local
+    ports:
+      - "3004:3004"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3004/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  dead-letter-service:
+    <<: *app-base
+    build:
+      context: .
+      dockerfile: services/dead-letter/Dockerfile
+    environment:
+      <<: *env-common
+      SERVICE_NAME: dead-letter-service
+      PORT: 3005
+      DATABASE_URL: postgres://dlq:${DLQ_DB_PASSWORD:-dlq_dev_pw}@postgres:5432/dlq
+      DLQ_MAX_RETRIES: 3
+      DLQ_RETRY_BASE_MS: 10000
+    ports:
+      - "3005:3005"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3005/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  pgdata:
+  redisdata:
+  rabbitdata:
+
+networks:
+  backend:
+    driver: bridge

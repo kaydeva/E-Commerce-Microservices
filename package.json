@@ -1,0 +1,25 @@
+{
+  "name": "commerce-backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Event-driven e-commerce microservices backend (checkout, payment, order, notification, dead-letter)",
+  "workspaces": [
+    "shared",
+    "services/*"
+  ],
+  "scripts": {
+    "build": "npm run build -w @commerce/shared && npm run build -w @commerce/checkout-service -w @commerce/payment-service -w @commerce/order-service -w @commerce/notification-service -w @commerce/dead-letter-service",
+    "typecheck": "npm run build -w @commerce/shared && npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "dev:checkout": "npm run dev -w @commerce/checkout-service",
+    "dev:payment": "npm run dev -w @commerce/payment-service",
+    "dev:order": "npm run dev -w @commerce/order-service",
+    "dev:notification": "npm run dev -w @commerce/notification-service",
+    "dev:dead-letter": "npm run dev -w @commerce/dead-letter-service",
+    "token": "node scripts/mint-token.mjs",
+    "e2e": "node scripts/e2e.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
